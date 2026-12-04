@@ -291,17 +291,26 @@ class ProgressiveMesh(obja.Model):
                 pbar.update(1)
 
 
-    def write(self, path):
+    def write(self, path, n_split: int | None = None):
         """
         Write the progressive transforms operations in OBJA format.
 
         Args:
             path (str): Path to OBJA output file.
+            n_split (int | None): Number of vsplits to write. When set, only the first
+                n_split transforms are exported to the file; the collapse itself remains
+                unchanged.
         """
         if self.compressed_vertices is None or self.compressed_faces is None:
             raise RuntimeError("collapse() must be called before write().")
+        if n_split is not None:
+            if n_split < 0:
+                raise ValueError(f"n_split must be non-negative, got {n_split}.")
+            if n_split > len(self.vsplits):
+                n_split = None
         
         compressed_size = 0
+        splits_to_write = self.vsplits if n_split is None else self.vsplits[:n_split]
         with open(path, "w") as output:
             output_model = obja.Output(output, random_color=True)
 
@@ -316,7 +325,7 @@ class ProgressiveMesh(obja.Model):
 
             # Write the transforms (vsplits)
             faces_buffer = copy.deepcopy(self.compressed_faces)
-            for vsplit in self.vsplits:
+            for vsplit in splits_to_write:
 
                 s, l, r, t, vs, vt = vsplit
 
@@ -370,14 +379,22 @@ def main():
     parser.add_argument("input", type=str, help="Input OBJ file")
     parser.add_argument("output", type=str, help="Output OBJA file")
     parser.add_argument("max_collapse", type=int, help="Maximum number of edge collapse steps")
+    parser.add_argument("n_split", nargs="?", type=int, default=None,
+                        help="Optional number of vsplits to write in the output (must be <= max_collapse)")
     args = parser.parse_args()
+
+    if args.n_split is not None:
+        if args.n_split < 0:
+            parser.error(f"n_split ({args.n_split}) must be non-negative.")
+        if args.n_split > args.max_collapse:
+            parser.error(f"n_split ({args.n_split}) must be <= max_collapse ({args.max_collapse}).")
 
     np.seterr(invalid="raise")
 
     model = ProgressiveMesh()
     model.parse_file(args.input)
-    model.collapse(args.max_collapse, RandomPriority())
-    model.write(args.output)
+    model.collapse(args.max_collapse, QuadricErrorPriority())
+    model.write(args.output, n_split=args.n_split)
 
 
 if __name__ == '__main__':
